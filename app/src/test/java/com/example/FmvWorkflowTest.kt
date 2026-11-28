@@ -12,6 +12,7 @@ import com.example.engine.FmvDiffEngine
 import com.example.engine.FmvEntityDecoder
 import com.example.engine.FmvParser
 import com.example.engine.FmvSerializer
+import com.github.luben.zstd.Zstd
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,4 +149,32 @@ class FmvWorkflowTest {
         val res = ValidationEngine.validateDocumentForExport(doc, listOf(badPatch), strict = true)
         assertFalse(res.isValid)
     }
+
+    @Test
+    fun zstandardCompoundSave_decompressesFramesAndExtractsRealStrings() {
+        val header = byteArrayOf(0x02, 0x01, 0x66, 0x6d, 0x66, 0x2e, 0x08, 0x00)
+        val firstPayload = "tad.\u0000FM21 Touch 21.4.0-0\u0000".toByteArray()
+        val secondPayload = "Coach Morepp\u0000Bolton Wanderers\u0000Eoin Doyle\u0000".toByteArray()
+        val first = Zstd.compress(firstPayload)
+        val second = Zstd.compress(secondPayload)
+        val raw = ByteArrayOutputStream().apply {
+            write(header)
+            write(first)
+            write(second.size)
+            write(byteArrayOf(0, 0, 0))
+            write(second)
+        }.toByteArray()
+
+        val parsed = FmvParser.parse("Coach Morepp - Bolton.fmv", null, raw)
+        val doc = parsed.document
+
+        assertEquals(CompressionType.ZSTD, doc.metadata.compressionType)
+        assertEquals(2, doc.chunks.size)
+        assertEquals(firstPayload.size.toLong() + secondPayload.size.toLong(), doc.metadata.decompressedTotalBytes)
+        assertTrue(doc.chunks.all { it.decompressedBytes.isNotEmpty() })
+        assertTrue(doc.extractedStrings.any { it.text.contains("Bolton Wanderers") })
+        assertTrue(doc.extractedStrings.any { it.text.contains("Eoin Doyle") })
+    }
+
+
 }
