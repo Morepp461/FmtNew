@@ -481,10 +481,11 @@ object FmvContainerScanner {
         }
         fun readMember(prefix: String = "") {
             val parts = mutableListOf<String>()
-            repeat(32) {
+            var partCount = 0
+            while (partCount++ < 32) {
                 val part = readString()
                 parts.add(part)
-                if (part.startsWith(".")) return@repeat
+                if (part.startsWith(".")) break
             }
             val offset = readUInt64LE(data, cursor); cursor += 8
             val storedLength = readUInt64LE(data, cursor); cursor += 8
