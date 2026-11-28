@@ -177,4 +177,48 @@ class FmvWorkflowTest {
     }
 
 
+
+    @Test
+    fun zstandardManifest_mapsArchiveMembersToChunks() {
+        fun put32(out: ByteArrayOutputStream, value: Int) {
+            out.write(byteArrayOf(value.toByte(), (value ushr 8).toByte(), (value ushr 16).toByte(), (value ushr 24).toByte()))
+        }
+        fun put64(out: ByteArrayOutputStream, value: Long) {
+            repeat(8) { out.write(((value ushr (8 * it)) and 0xFF).toInt()) }
+        }
+        fun putString(out: ByteArrayOutputStream, value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            put32(out, bytes.size); out.write(bytes)
+        }
+        val header = ByteArray(26).also {
+            it[0] = 0x02; it[1] = 0x01
+            "fmf.".toByteArray().copyInto(it, 2)
+        }
+        val a = Zstd.compress("game_info payload".toByteArray())
+        val b = Zstd.compress("save summary payload".toByteArray())
+        val manifestOut = ByteArrayOutputStream()
+        putString(manifestOut, "Test Save")
+        put32(manifestOut, 2)
+        fun member(name: String, offset: Long, stored: Long, plain: Long) {
+            putString(manifestOut, name); putString(manifestOut, ".dat")
+            put64(manifestOut, offset); put64(manifestOut, stored); put64(manifestOut, plain)
+            repeat(16) { manifestOut.write(0) }
+        }
+        member("game_info", 0, (a.size + 4).toLong(), "game_info payload".length.toLong())
+        member("save_game_summary", (a.size + 4).toLong(), (b.size + 4).toLong(), "save summary payload".length.toLong())
+        put32(manifestOut, 0)
+        val manifestFrame = Zstd.compress(manifestOut.toByteArray())
+        val raw = ByteArrayOutputStream().apply {
+            write(header)
+            put32(this, a.size); write(a)
+            put32(this, b.size); write(b)
+            put32(this, manifestFrame.size); write(manifestFrame)
+        }.toByteArray()
+
+        val doc = FmvParser.parse("manifest.fmv", null, raw).document
+        assertEquals("game_info.dat", doc.chunks[0].info.memberName)
+        assertEquals("save_game_summary.dat", doc.chunks[1].info.memberName)
+    }
+
+
 }
