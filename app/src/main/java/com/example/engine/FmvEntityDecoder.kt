@@ -50,7 +50,8 @@ object FmvEntityDecoder {
         val strings = mutableListOf<BinaryStringHit>()
         val warnings = mutableListOf<String>()
 
-        chunks.forEach { chunk ->
+        val prioritizedChunks = chunks.sortedBy { if (it.info.memberName == "game_db.dat") 0 else 1 }
+        prioritizedChunks.forEach { chunk ->
             val data = chunk.decompressedBytes
             if (data.isNotEmpty()) {
                 val structuredCountBefore =
@@ -68,8 +69,8 @@ object FmvEntityDecoder {
                 val structuredAdded =
                     (players.size + clubs.size + staff.size + competitions.size + nations.size + transfers.size) - structuredCountBefore
 
-                if (structuredAdded == 0 && strings.size < 1500) {
-                    strings.addAll(extractStringsFromChunk(chunk.info.index, data, limit = 1500 - strings.size))
+                if (structuredAdded == 0 && strings.size < 10000) {
+                    strings.addAll(extractStringsFromChunk(chunk.info.index, data, limit = 10000 - strings.size))
                 }
             }
         }
