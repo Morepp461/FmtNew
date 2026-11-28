@@ -192,11 +192,23 @@ object FmvContainerScanner {
                 frameCursor = endOffset
                 frameIndex++
             }
+            // The final archive frame is a member manifest. Its offsets are relative
+            // to byte 26 and include each frame's 4-byte compressed-size prefix.
+            val manifestEntry = zstdChunks.lastOrNull { chunk ->
+                val data = chunk.chunkData.decompressedBytes
+                data.size >= 8 && readUInt32LE(data, 0).toInt() in 1..256
+            }?.chunkData?.decompressedBytes
+            val memberNames = manifestEntry?.let { parseFmfMemberManifest(it) }.orEmpty()
+            val namedChunks = zstdChunks.map { item ->
+                val memberOffset = item.chunkData.info.compressedOffset - 30
+                val name = memberNames[memberOffset]
+                item.copy(chunkData = item.chunkData.copy(info = item.chunkData.info.copy(memberName = name)))
+            }
             val trailing = rawBytes.copyOfRange(frameCursor, rawBytes.size)
             if (zstdChunks.isEmpty() || zstdChunks.any { it.chunkData.decompressedBytes.isEmpty() }) {
                 warnings.add("One or more Zstandard frames could not be decompressed; original compressed bytes remain preserved.")
             }
-            return ScannedContainer(headerBytes = zstdHeader, chunks = zstdChunks, trailingBytes = trailing,
+            return ScannedContainer(headerBytes = zstdHeader, chunks = namedChunks, trailingBytes = trailing,
                 detectedSignature = detectHeaderSignature(zstdHeader),
                 formatVersionHint = "Sports Interactive Zstd Container (${zstdChunks.size} frames)",
                 primaryCompression = CompressionType.ZSTD, warnings = warnings)
@@ -443,4 +455,69 @@ object FmvContainerScanner {
         val hexPrefix = BinaryUtils.toHexString(headerBytes, 0, minOf(8, headerBytes.size))
         return if (ascii.length >= 3) "$ascii [$hexPrefix]" else "Binary [$hexPrefix]"
     }
+    private fun readUInt32LE(bytes: ByteArray, offset: Int): Long {
+        if (offset < 0 || offset + 4 > bytes.size) return -1L
+        return (bytes[offset].toLong() and 0xFF) or
+            ((bytes[offset + 1].toLong() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFF) shl 24)
+    }
+
+    private fun parseFmfMemberManifest(data: ByteArray): Map<Int, String> {
+        val result = mutableMapOf<Int, String>()
+        var cursor = 0
+        fun readLength(): Int {
+            val value = readUInt32LE(data, cursor)
+            if (value < 0 || value > 1_000_000) throw IllegalArgumentException("Invalid FMF manifest string length")
+            cursor += 4
+            return value.toInt()
+        }
+        fun readString(): String {
+            val length = readLength()
+            if (cursor + length > data.size) throw IllegalArgumentException("Truncated FMF manifest string")
+            val value = String(data, cursor, length, Charsets.UTF_8)
+            cursor += length
+            return value
+        }
+        fun readMember(prefix: String = "") {
+            val parts = mutableListOf<String>()
+            repeat(32) {
+                val part = readString()
+                parts.add(part)
+                if (part.startsWith(".")) return@repeat
+            }
+            val offset = readUInt64LE(data, cursor); cursor += 8
+            val storedLength = readUInt64LE(data, cursor); cursor += 8
+            val plainLength = readUInt64LE(data, cursor); cursor += 8
+            cursor += 16 // two opaque timestamps
+            if (offset in 0..Int.MAX_VALUE && storedLength > 0 && plainLength >= 0) {
+                result[offset.toInt()] = (prefix + parts.joinToString("")).trimStart('/')
+            }
+        }
+        return try {
+            readString() // save name
+            val count = readLength()
+            if (count !in 0..100_000) return emptyMap()
+            repeat(count) { readMember() }
+            val subCount = readLength()
+            if (subCount !in 0..10_000) return result
+            repeat(subCount) {
+                val subName = readString()
+                val childCount = readLength()
+                if (childCount !in 0..100_000) return result
+                repeat(childCount) { readMember("$subName/") }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun readUInt64LE(bytes: ByteArray, offset: Int): Long {
+        if (offset < 0 || offset + 8 > bytes.size) return -1L
+        var value = 0L
+        for (i in 0 until 8) value = value or ((bytes[offset + i].toLong() and 0xFF) shl (8 * i))
+        return value
+    }
+
 }
