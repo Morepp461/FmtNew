@@ -249,11 +249,19 @@ fun ChunkInspectorScreen(
                         text = "Offset: 0x${info.compressedOffset.toString(16).uppercase()} • Compressed: ${info.compressedLength} B → Raw: ${info.uncompressedLength} B",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily)
                     )
-                    Text(
-                        text = "Adler-32: ${if (info.adlerValid) "VALID" else "MISMATCH"} (0x${info.computedAdler32.toString(16).uppercase()})",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = if (info.adlerValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
+                    if (info.compressionType == com.example.domain.model.CompressionType.ZSTD) {
+                        Text(
+                            text = if (info.uncompressedLength > 0) "Zstandard frame: DECOMPRESSED" else "Zstandard frame: DECOMPRESSION FAILED",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = if (info.uncompressedLength > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        Text(
+                            text = "Adler-32: ${if (info.adlerValid) "VALID" else "MISMATCH"} (0x${info.computedAdler32.toString(16).uppercase()})",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = if (info.adlerValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }
