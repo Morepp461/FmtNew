@@ -198,10 +198,10 @@ object FmvContainerScanner {
                 val data = chunk.chunkData.decompressedBytes
                 data.size >= 8 && readUInt32LE(data, 0).toInt() in 1..256
             }?.chunkData?.decompressedBytes
-            val memberNames = manifestEntry?.let { parseFmfMemberManifest(it) }.orEmpty()
+            val memberRanges = manifestEntry?.let { parseFmfMemberManifest(it) }.orEmpty()
             val namedChunks = zstdChunks.map { item ->
                 val memberOffset = item.chunkData.info.compressedOffset - 30
-                val name = memberNames[memberOffset]
+                val name = memberRanges.firstOrNull { memberOffset.toLong() in it.start until it.end }?.name
                 item.copy(chunkData = item.chunkData.copy(info = item.chunkData.info.copy(memberName = name)))
             }
             val trailing = rawBytes.copyOfRange(frameCursor, rawBytes.size)
@@ -463,8 +463,10 @@ object FmvContainerScanner {
             ((bytes[offset + 3].toLong() and 0xFF) shl 24)
     }
 
-    private fun parseFmfMemberManifest(data: ByteArray): Map<Int, String> {
-        val result = mutableMapOf<Int, String>()
+    private data class FmfMemberRange(val start: Long, val end: Long, val name: String)
+
+    private fun parseFmfMemberManifest(data: ByteArray): List<FmfMemberRange> {
+        val result = mutableListOf<FmfMemberRange>()
         var cursor = 0
         fun readLength(): Int {
             val value = readUInt32LE(data, cursor)
@@ -490,15 +492,15 @@ object FmvContainerScanner {
             val offset = readUInt64LE(data, cursor); cursor += 8
             val storedLength = readUInt64LE(data, cursor); cursor += 8
             val plainLength = readUInt64LE(data, cursor); cursor += 8
-            cursor += 16 // two opaque timestamps
-            if (offset in 0..Int.MAX_VALUE && storedLength > 0 && plainLength >= 0) {
-                result[offset.toInt()] = (prefix + parts.joinToString("")).trimStart('/')
+            cursor += 16
+            if (offset >= 0 && storedLength > 0 && plainLength >= 0 && offset <= Long.MAX_VALUE - storedLength) {
+                result.add(FmfMemberRange(offset, offset + storedLength, (prefix + parts.joinToString("")).trimStart('/')))
             }
         }
         return try {
-            readString() // save name
+            readString()
             val count = readLength()
-            if (count !in 0..100_000) return emptyMap()
+            if (count !in 0..100_000) return emptyList()
             repeat(count) { readMember() }
             val subCount = readLength()
             if (subCount !in 0..10_000) return result
@@ -510,7 +512,7 @@ object FmvContainerScanner {
             }
             result
         } catch (_: Exception) {
-            emptyMap()
+            emptyList()
         }
     }
 
