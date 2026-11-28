@@ -60,7 +60,8 @@ data class ChunkInfo(
     val compressionLevel: Int,
     val computedAdler32: Long,
     val trailerAdler32: Long,
-    val adlerValid: Boolean
+    val adlerValid: Boolean,
+    val memberName: String? = null
 )
 
 data class BinaryStringHit(
