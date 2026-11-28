@@ -1,0 +1,6 @@
+{
+  "name": "FM21 Touch Editor",
+  "description": "Offline Football Manager Touch 2021 (.fmv) binary save analyzer, editor, validator, and exporter for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
