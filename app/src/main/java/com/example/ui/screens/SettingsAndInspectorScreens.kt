@@ -238,6 +238,13 @@ fun ChunkInspectorScreen(
                         text = "Chunk #${info.index} • ${info.compressionType.name} [${info.zlibHeaderHex}]",
                         style = MaterialTheme.typography.titleSmall
                     )
+                    if (info.memberName != null) {
+                        Text(
+                            text = info.memberName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
                         text = "Offset: 0x${info.compressedOffset.toString(16).uppercase()} • Compressed: ${info.compressedLength} B → Raw: ${info.uncompressedLength} B",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily)
