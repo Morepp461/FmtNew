@@ -4,6 +4,8 @@ import com.example.domain.model.ChunkInfo
 import com.example.domain.model.CompressionType
 import com.example.domain.model.FmvChunkData
 import java.io.ByteArrayOutputStream
+import com.github.luben.zstd.Zstd
+import com.github.luben.zstd.ZstdInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 
@@ -152,46 +154,52 @@ object FmvContainerScanner {
             )
         }
 
-        // 4. Scan for Zstandard frames (28 B5 2F FD)
+        // 4. Scan and decompress concatenated Zstandard frames.
         val zstdOffsets = findZstdFrames(rawBytes)
         if (zstdOffsets.isNotEmpty()) {
-            warnings.add(
-                "Detected ${zstdOffsets.size} Zstandard (28 B5 2F FD) frame(s). " +
-                    "On-device pure-Android Zstd decompression is not bundled; container metadata and raw bytes are preserved."
-            )
             val zstdHeader = rawBytes.copyOfRange(0, zstdOffsets.first())
-            val zstdChunks = zstdOffsets.mapIndexed { idx, offset ->
-                val endOffset = if (idx + 1 < zstdOffsets.size) zstdOffsets[idx + 1] else rawBytes.size
-                val slice = rawBytes.copyOfRange(offset, endOffset)
-                ChunkWithGap(
-                    precedingGapBytes = ByteArray(0),
+            val zstdChunks = mutableListOf<ChunkWithGap>()
+            var frameCursor = zstdOffsets.first()
+            var frameIndex = 0
+            for (offset in zstdOffsets) {
+                if (offset < frameCursor) continue
+                if (offset > frameCursor) {
+                    val gap = rawBytes.copyOfRange(frameCursor, offset)
+                    if (gap.any { it != 0.toByte() }) warnings.add("Unclassified ${gap.size}-byte gap before Zstandard frame $frameIndex was preserved.")
+                    frameCursor = offset
+                }
+                val frameSize = try { Zstd.findFrameCompressedSize(rawBytes, offset).toInt() } catch (_: Exception) { -1 }
+                if (frameSize <= 0 || offset.toLong() + frameSize > rawBytes.size.toLong()) {
+                    warnings.add("Zstandard frame at byte $offset could not be bounded safely; remaining bytes were preserved.")
+                    break
+                }
+                val endOffset = offset + frameSize
+                val compressed = rawBytes.copyOfRange(offset, endOffset)
+                val decompressed = try { ZstdInputStream(compressed.inputStream()).use { it.readBytes() } } catch (e: Exception) {
+                    warnings.add("Zstandard frame $frameIndex failed decompression: ${e.message ?: "unknown error"}.")
+                    ByteArray(0)
+                }
+                zstdChunks.add(ChunkWithGap(
+                    precedingGapBytes = if (frameIndex == 0) ByteArray(0) else rawBytes.copyOfRange(frameCursor, offset),
                     chunkData = FmvChunkData(
-                        info = ChunkInfo(
-                            index = idx,
-                            compressedOffset = offset,
-                            compressedLength = slice.size,
-                            uncompressedLength = 0,
-                            compressionType = CompressionType.ZSTD,
-                            zlibHeaderHex = "28 B5 2F FD",
-                            compressionLevel = 0,
-                            computedAdler32 = 0L,
-                            trailerAdler32 = 0L,
-                            adlerValid = true
-                        ),
-                        compressedBytes = slice,
-                        decompressedBytes = ByteArray(0)
+                        info = ChunkInfo(index = frameIndex, compressedOffset = offset, compressedLength = frameSize,
+                            uncompressedLength = decompressed.size, compressionType = CompressionType.ZSTD,
+                            zlibHeaderHex = "28 B5 2F FD", compressionLevel = 0, computedAdler32 = 0L,
+                            trailerAdler32 = 0L, adlerValid = decompressed.isNotEmpty()),
+                        compressedBytes = compressed, decompressedBytes = decompressed
                     )
-                )
+                ))
+                frameCursor = endOffset
+                frameIndex++
             }
-            return ScannedContainer(
-                headerBytes = zstdHeader,
-                chunks = zstdChunks,
-                trailingBytes = ByteArray(0),
+            val trailing = rawBytes.copyOfRange(frameCursor, rawBytes.size)
+            if (zstdChunks.isEmpty() || zstdChunks.any { it.chunkData.decompressedBytes.isEmpty() }) {
+                warnings.add("One or more Zstandard frames could not be decompressed; original compressed bytes remain preserved.")
+            }
+            return ScannedContainer(headerBytes = zstdHeader, chunks = zstdChunks, trailingBytes = trailing,
                 detectedSignature = detectHeaderSignature(zstdHeader),
                 formatVersionHint = "Sports Interactive Zstd Container (${zstdChunks.size} frames)",
-                primaryCompression = CompressionType.ZSTD,
-                warnings = warnings
-            )
+                primaryCompression = CompressionType.ZSTD, warnings = warnings)
         }
 
         // 5. Check for corrupted standalone RFC 1950 Zlib stream starting at offset 0
